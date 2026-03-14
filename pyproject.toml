@@ -1,0 +1,24 @@
+[project]
+name = "snack-ai"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "ipython>=9.11.0",
+    "matplotlib>=3.10.8",
+    "pygame>=2.6.1",
+    "pyyaml>=6.0",
+    "torch>=2.10.0",
+    "torchvision>=0.25.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+]
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true
