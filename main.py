@@ -51,6 +51,12 @@ def train(config_path: str = "config.yaml"):
             # Train long memory, plot result
             game.reset()
             agent.n_games += 1
+
+            # Curriculum learning: increase food distance every 20 games
+            if agent.n_games % 20 == 0:
+                game.increase_food_distance()
+                print(f"  [Curriculum] Food distance limit: {game.food_distance_limit if game.food_distance_limit > 0 else 'unlimited'}")
+
             agent.train_long_memory()
             if score > record:
                 record = score

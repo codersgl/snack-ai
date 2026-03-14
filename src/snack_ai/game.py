@@ -89,6 +89,7 @@ class SnakeGameAI:
         self.display = pygame.display.set_mode((self.w, self.h))
         pygame.display.set_caption("Snake")
         self.clock = pygame.time.Clock()
+        self.food_distance_limit = 3  # Initial distance limit for curriculum learning
         self.reset()
 
     def reset(self):
@@ -108,12 +109,40 @@ class SnakeGameAI:
         self.frame_iteration = 0
 
     def _place_food(self):
+        """Place food within distance limit from snake head (curriculum learning)."""
+        max_attempts = 100
+        for _ in range(max_attempts):
+            x = random.randint(0, (self.w - self.block_size) // self.block_size) * self.block_size
+            y = random.randint(0, (self.h - self.block_size) // self.block_size) * self.block_size
+            self.food = Point(x, y)
+
+            # Avoid place the food on self.
+            if self.food in self.snake:
+                continue
+
+            # Check distance limit (if set, > 0)
+            if self.food_distance_limit > 0:
+                dist = abs(self.head.x - self.food.x) + abs(self.head.y - self.food.y)
+                if dist <= self.food_distance_limit * self.block_size:
+                    return  # Valid placement within distance limit
+            else:
+                return  # No limit, accept placement
+
+        # Fallback: just place it anywhere not on snake
         x = random.randint(0, (self.w - self.block_size) // self.block_size) * self.block_size
         y = random.randint(0, (self.h - self.block_size) // self.block_size) * self.block_size
         self.food = Point(x, y)
-        # Avoide place the food on self.
         if self.food in self.snake:
-            self._place_food()
+            self.food = Point(self.block_size, self.block_size)  # Emergency fallback
+
+    def increase_food_distance(self):
+        """Increase food distance limit for curriculum learning."""
+        if self.food_distance_limit > 0:
+            self.food_distance_limit += 1
+            # After reaching grid size, remove limit (full random)
+            max_grid_dist = (self.w // self.block_size) + (self.h // self.block_size)
+            if self.food_distance_limit >= max_grid_dist:
+                self.food_distance_limit = 0  # No limit
 
     def play_step(self, action):
         self.frame_iteration += 1
