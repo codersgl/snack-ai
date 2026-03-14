@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from snack_ai.game import BLOCK_SIZE, Direction, Point
-from snack_ai.model import Linear_QNet, QTrainer
+from snack_ai.model import Linear_QNet, CNN_QNet, QTrainer
 
 if TYPE_CHECKING:
     from snack_ai.config import AgentConfig, ModelConfig
@@ -56,12 +56,25 @@ class Agent:
         self.memory = deque(maxlen=self.max_memory)
         self.steps_since_food = 0
 
+        # Determine model type and input shape
+        self.use_cnn = False
+        if model_config is not None and hasattr(model_config, 'model_type'):
+            self.use_cnn = model_config.model_type.lower() == "cnn"
+
+        # Adjust epsilon for CNN (needs more exploration)
+        if self.use_cnn:
+            self.epsilon_start = max(self.epsilon_start, 500)
+
         # Dependency injection - use provided or create new
         if model is not None:
             self.model = model
         else:
             if model_config is not None:
-                self.model = model_class(config=model_config)
+                # Select model class based on model_type
+                if self.use_cnn:
+                    self.model = CNN_QNet(config=model_config)
+                else:
+                    self.model = Linear_QNet(config=model_config)
             else:
                 self.model = model_class()
 
@@ -145,6 +158,11 @@ class Agent:
             self._check_n_steps_collision(game, 3, block_size),  # 15: danger 3 steps ahead
             self._is_food_path_blocked(game, block_size),  # 16: food path blocked by body
             self._is_enclosed(game, block_size),  # 17: enclosed with no escape
+
+            # Self-trapping detection (3 new features)
+            self._free_neighbors(game, block_size),  # 18: number of free directions (0-1)
+            self._body_blocking_all_sides(game, block_size),  # 19: 3+ sides blocked
+            self._escape_route_exists(game, block_size),  # 20: escape route exists
         ]
 
         return np.array(state + new_features, dtype=float)
@@ -221,6 +239,123 @@ class Agent:
         # If no valid moves, snake is enclosed
         return 1 if valid_moves == 0 else 0
 
+    def _free_neighbors(self, game, block_size):
+        """Calculate number of free adjacent cells around head (0-4).
+
+        Returns normalized value (0-1) indicating how many directions are open.
+        """
+        head = game.snake[0]
+        directions = [(-1, 0), (1, 0), (0, -1), (0, 1)]  # left/right/up/down
+        count = 0
+        for dx, dy in directions:
+            point = Point(head.x + dx * block_size, head.y + dy * block_size)
+            if not game.is_collision(point):
+                count += 1
+        return count / 4.0  # Normalize to 0-1
+
+    def _body_blocking_all_sides(self, game, block_size):
+        """Check if 3 or more directions are blocked by body/wall.
+
+        This detects the trap situation where snake is about to be enclosed.
+        """
+        head = game.snake[0]
+        directions = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+        blocked = 0
+        for dx, dy in directions:
+            point = Point(head.x + dx * block_size, head.y + dy * block_size)
+            if game.is_collision(point):
+                blocked += 1
+        return 1 if blocked >= 3 else 0  # 3+ directions blocked = danger
+
+    def _escape_route_exists(self, game, block_size):
+        """Check if there is an escape route using BFS.
+
+        Returns 1 if there is enough free space to escape (>= snake length),
+        0 if trapped in a space smaller than snake length.
+        """
+        head = game.snake[0]
+
+        # Build set of occupied positions (snake body)
+        occupied = set()
+        for segment in game.snake:
+            occupied.add((segment.x, segment.y))
+
+        # BFS to find reachable empty cells
+        from collections import deque
+        queue = deque([(head.x, head.y)])
+        visited = set([(head.x, head.y)])
+        reachable_cells = 0
+        max_cells = 1000  # Upper limit to prevent infinite loops
+
+        while queue and reachable_cells < max_cells:
+            x, y = queue.popleft()
+            reachable_cells += 1
+
+            # Check all 4 directions
+            for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                nx, ny = x + dx * block_size, y + dy * block_size
+                # Check bounds
+                if nx < 0 or nx >= game.w or ny < 0 or ny >= game.h:
+                    continue
+                if (nx, ny) in occupied:
+                    continue
+                if (nx, ny) in visited:
+                    continue
+
+                visited.add((nx, ny))
+                queue.append((nx, ny))
+
+        # If reachable space >= snake length, there's an escape route
+        min_escape_space = len(game.snake)
+        return 1 if reachable_cells >= min_escape_space else 0
+
+    def get_grid_state(self, game, grid_size: int = 16):
+        """Convert game state to grid representation for CNN.
+
+        Returns:
+            numpy array of shape (3, grid_size, grid_size)
+            - Channel 0: snake body (excluding head)
+            - Channel 1: food location
+            - Channel 2: snake head (helps with orientation)
+        """
+        block_size = getattr(game, 'block_size', 20)
+
+        # Calculate grid dimensions
+        h = game.h // block_size
+        w = game.w // block_size
+
+        # Create 3-channel grid (simplified from 3-channel with boundaries)
+        grid = np.zeros((3, grid_size, grid_size), dtype=np.float32)
+
+        # Scale factors to fit game grid into grid_size
+        scale_h = h / grid_size
+        scale_w = w / grid_size
+
+        # Channel 0: snake body (excluding head)
+        head = game.snake[0]
+        for segment in game.snake[1:]:  # Skip head
+            px = int(segment.x // block_size / scale_w)
+            py = int(segment.y // block_size / scale_h)
+            px = min(px, grid_size - 1)
+            py = min(py, grid_size - 1)
+            grid[0, py, px] = 1.0
+
+        # Channel 1: food
+        fx = int(game.food.x // block_size / scale_w)
+        fy = int(game.food.y // block_size / scale_h)
+        fx = min(fx, grid_size - 1)
+        fy = min(fy, grid_size - 1)
+        grid[1, fy, fx] = 1.0
+
+        # Channel 2: snake head (helps with orientation)
+        hx = int(head.x // block_size / scale_w)
+        hy = int(head.y // block_size / scale_h)
+        hx = min(hx, grid_size - 1)
+        hy = min(hy, grid_size - 1)
+        grid[2, hy, hx] = 1.0
+
+        return grid
+
     def remember(self, state, action, reward, next_state, done):
         self.memory.append((state, action, reward, next_state, done))
 
@@ -244,6 +379,9 @@ class Agent:
             move = random.randint(0, 2)
         else:
             state0 = torch.tensor(state, dtype=torch.float)
+            # For CNN: add batch dimension if needed (3D -> 4D)
+            if len(state0.shape) == 3:
+                state0 = state0.unsqueeze(0)
             prediction = self.model(state0)
             move = int(torch.argmax(prediction, dim=-1).item())
         final_move[move] = 1

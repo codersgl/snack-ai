@@ -4,7 +4,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from snack_ai.model import Linear_QNet, QTrainer
+from snack_ai.model import Linear_QNet, CNN_QNet, QTrainer
 from snack_ai.config import ModelConfig
 
 
@@ -132,3 +132,103 @@ class TestQTrainer:
         # Huber
         trainer = QTrainer(model, loss_fn="huber")
         assert isinstance(trainer.criterion, nn.HuberLoss)
+
+    def test_trainer_auto_lr_mlp(self):
+        """Test auto learning rate for MLP."""
+        model = Linear_QNet()
+        trainer = QTrainer(model)  # No lr specified
+        assert trainer.lr == 0.0001
+
+    def test_trainer_auto_lr_cnn(self):
+        """Test auto learning rate for CNN."""
+        model = CNN_QNet()
+        trainer = QTrainer(model)  # No lr specified
+        assert trainer.lr == 0.001
+
+    def test_trainer_explicit_lr_overrides_auto(self):
+        """Test explicit lr overrides auto detection."""
+        model = CNN_QNet()
+        trainer = QTrainer(model, lr=0.005)
+        assert trainer.lr == 0.005
+
+
+class TestCNNQNet:
+    def test_cnn_default_init(self):
+        model = CNN_QNet()
+        assert model.grid_size == 16  # Default is 16
+        assert model.output_dim == 3
+
+    def test_cnn_custom_init(self):
+        model = CNN_QNet(grid_size=24, output_dim=3)
+        assert model.grid_size == 24
+        assert model.output_dim == 3
+
+    def test_cnn_with_config(self):
+        config = ModelConfig(grid_size=32, output_dim=3)
+        model = CNN_QNet(config=config)
+        assert model.grid_size == 32
+
+    def test_cnn_forward_single(self):
+        """Test forward pass with single input."""
+        model = CNN_QNet(grid_size=16)
+        x = torch.randn(1, 3, 16, 16)
+        output = model(x)
+        assert output.shape == (1, 3)
+
+    def test_cnn_forward_batch(self):
+        """Test forward pass with batch input."""
+        model = CNN_QNet(grid_size=16)
+        x = torch.randn(8, 3, 16, 16)
+        output = model(x)
+        assert output.shape == (8, 3)
+
+    def test_cnn_forward_different_sizes(self):
+        """Test forward with different grid sizes."""
+        model = CNN_QNet(grid_size=24)
+        x = torch.randn(1, 3, 24, 24)
+        output = model(x)
+        assert output.shape == (1, 3)
+
+    def test_cnn_save_load(self):
+        """Test CNN model save and load."""
+        model = CNN_QNet(grid_size=16)
+        x = torch.randn(1, 3, 16, 16)
+        original_output = model(x).clone()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            save_path = os.path.join(tmpdir, "cnn_model.pth")
+            model.save(save_path)
+
+            new_model = CNN_QNet(grid_size=16)
+            new_model.load_state_dict(torch.load(save_path))
+
+            new_output = new_model(x)
+            assert torch.allclose(original_output, new_output)
+
+    def test_cnn_train_step_single(self):
+        """Test CNN training with single sample."""
+        model = CNN_QNet(grid_size=16)
+        trainer = QTrainer(model, lr=0.001)
+
+        state = torch.randn(1, 3, 16, 16)
+        action = torch.tensor([[1, 0, 0]])
+        reward = torch.tensor([[1.0]])
+        next_state = torch.randn(1, 3, 16, 16)
+        done = (False,)
+
+        # Should not raise
+        trainer.train_step(state, action, reward, next_state, done)
+
+    def test_cnn_train_step_batch(self):
+        """Test CNN training with batch."""
+        model = CNN_QNet(grid_size=16)
+        trainer = QTrainer(model, lr=0.001)
+
+        states = torch.randn(4, 3, 16, 16)
+        actions = torch.tensor([[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 0]])
+        rewards = torch.tensor([[1.0], [0.0], [-1.0], [1.0]])
+        next_states = torch.randn(4, 3, 16, 16)
+        dones = [False, False, True, False]
+
+        # Should not raise
+        trainer.train_step(states, actions, rewards, next_states, dones)

@@ -11,4 +11,4 @@ wheels/
 CLAUDE.md
 /model
 .vscode/
-.claude
+.coverage

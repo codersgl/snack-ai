@@ -24,9 +24,11 @@ game:
   timeout_multiplier: 100
 
 model:
-  input_dim: 18
+  model_type: "mlp"  # "mlp" or "cnn"
+  input_dim: 21  # 18 original + 3 self-trapping detection features
   hidden_dim: 256
   output_dim: 3
+  grid_size: 24  # For CNN only
   learning_rate: 0.001
   gamma: 0.9
   activation: "relu"
@@ -50,3 +52,11 @@ plot:
   ylabel: "Score"
   pause_time: 0.1
   update_display: true
+
+logging:
+  enabled: true
+  log_dir: "./logs"
+  log_level: "info"
+  console_interval: 10
+  json_enabled: true
+  csv_enabled: true

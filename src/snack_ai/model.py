@@ -85,11 +85,92 @@ class Linear_QNet(nn.Module):
             self.load_state_dict(torch.load(file_path))
 
 
+class CNN_QNet(nn.Module):
+    """CNN-based Q-Network for Snake with grid-based input."""
+
+    # Default grid size for CNN
+    DEFAULT_GRID_SIZE = 16
+
+    def __init__(
+        self,
+        grid_size: int = 16,
+        output_dim: int = 3,
+        config: Optional["ModelConfig"] = None,
+    ) -> None:
+        """Initialize the CNN Q-network.
+
+        Args:
+            grid_size: Size of the square grid input (default 16 for faster training).
+            output_dim: Output dimension (number of actions).
+            config: ModelConfig object for configuration.
+        """
+        super().__init__()
+
+        if config is not None:
+            self.grid_size = config.grid_size if hasattr(config, 'grid_size') else self.DEFAULT_GRID_SIZE
+            self.output_dim = config.output_dim
+            self.save_path = config.save_path
+            self.save_filename = config.save_filename
+        else:
+            self.grid_size = grid_size
+            self.output_dim = output_dim
+            self.save_path = "./model"
+            self.save_filename = "model_cnn.pth"
+
+        # Simplified CNN: 2 conv layers with fewer channels
+        self.conv = nn.Sequential(
+            nn.Conv2d(3, 16, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),  # grid_size / 2
+            nn.Conv2d(16, 32, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),  # grid_size / 4
+        )
+
+        # Calculate flattened size
+        flat_size = 32 * (self.grid_size // 4) * (self.grid_size // 4)
+
+        # Smaller FC layer
+        self.fc = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(flat_size, 64),
+            nn.ReLU(),
+            nn.Linear(64, self.output_dim),
+        )
+
+    def forward(self, x: torch.Tensor):
+        # x expected: (batch, channels, height, width)
+        x = self.conv(x)
+        return self.fc(x)
+
+    def save(self, file_name: Optional[str] = None):
+        file_name = file_name or self.save_filename
+        model_folder_path = self.save_path
+        if not os.path.exists(model_folder_path):
+            os.mkdir(model_folder_path)
+
+        file_name = os.path.join(model_folder_path, file_name)
+        torch.save(self.state_dict(), file_name)
+
+    def load(self, file_name: Optional[str] = None):
+        """Load model from disk."""
+        file_name = file_name or self.save_filename
+        file_path = os.path.join(self.save_path, file_name)
+        if os.path.exists(file_path):
+            self.load_state_dict(torch.load(file_path))
+
+
 class QTrainer:
+    # Default learning rates for different model types
+    DEFAULT_LR = {
+        "mlp": 0.0001,
+        "cnn": 0.001,  # CNN needs higher learning rate
+    }
+
     def __init__(
         self,
         model: nn.Module,
-        lr: float = 0.0001,
+        lr: float = None,
         gamma: float = 0.9,
         optimizer: str = "adamw",
         loss_fn: str = "mse",
@@ -98,11 +179,18 @@ class QTrainer:
 
         Args:
             model: The Q-network to train.
-            lr: Learning rate.
+            lr: Learning rate. If None, auto-select based on model type.
             gamma: Discount factor.
             optimizer: Optimizer name ('adamw', 'adam', 'sgd').
             loss_fn: Loss function name ('mse', 'huber').
         """
+        # Auto-select learning rate based on model type
+        if lr is None:
+            if isinstance(model, CNN_QNet):
+                lr = self.DEFAULT_LR["cnn"]
+            else:
+                lr = self.DEFAULT_LR["mlp"]
+
         self.lr = lr
         self.gamma = gamma
         self.model = model
@@ -141,7 +229,15 @@ class QTrainer:
         action = torch.tensor(action, dtype=torch.long)
         reward = torch.tensor(reward, dtype=torch.float)
 
-        if len(state.size()) == 1:
+        # Handle both MLP and CNN inputs:
+        # MLP: 1D (single) or 2D (batch)
+        # CNN: 3D (single) or 4D (batch)
+        state_dim = len(state.size())
+        # Detect CNN: 3D single or 4D batch
+        is_cnn = state_dim == 3 or state_dim == 4
+        is_single = state_dim == 1 or state_dim == 3
+
+        if is_single:
             state = state.unsqueeze(0)
             next_state = next_state.unsqueeze(0)
             action = action.unsqueeze(0)
@@ -153,8 +249,12 @@ class QTrainer:
         for idx in range(len(done)):
             Q_new = reward[idx]
             if not done[idx]:
+                ns = next_state[idx]
+                # Add batch dim if needed (for both MLP and CNN single samples)
+                if len(ns.shape) == 1 or len(ns.shape) == 3:
+                    ns = ns.unsqueeze(0)
                 Q_new = reward[idx] + self.gamma * torch.max(
-                    self.model(next_state[idx])
+                    self.model(ns)
                 )
             target[idx][torch.argmax(action[idx]).item()] = Q_new
 

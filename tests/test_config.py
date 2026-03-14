@@ -72,6 +72,50 @@ class TestModelConfig:
         assert config.hidden_dim == 128
         assert config.learning_rate == 0.001
 
+    def test_model_type_config(self):
+        """Test model_type configuration."""
+        config = ModelConfig(model_type="mlp")
+        assert config.model_type == "mlp"
+
+        config = ModelConfig(model_type="cnn")
+        assert config.model_type == "cnn"
+
+    def test_grid_size_config(self):
+        """Test grid_size configuration for CNN."""
+        config = ModelConfig(grid_size=24)
+        assert config.grid_size == 24
+
+        config = ModelConfig(grid_size=16)
+        assert config.grid_size == 16
+
+    def test_model_config_to_dict_all(self):
+        """Test to_dict includes all fields."""
+        config = ModelConfig(
+            model_type="cnn",
+            input_dim=21,
+            hidden_dim=256,
+            output_dim=3,
+            grid_size=16,
+            learning_rate=0.001,
+        )
+        d = config.to_dict()
+        assert d["model_type"] == "cnn"
+        assert d["grid_size"] == 16
+
+    def test_model_config_from_dict_all(self):
+        """Test from_dict includes all fields."""
+        data = {
+            "model_type": "cnn",
+            "input_dim": 21,
+            "hidden_dim": 256,
+            "grid_size": 16,
+            "learning_rate": 0.001,
+        }
+        config = ModelConfig.from_dict(data)
+        assert config.model_type == "cnn"
+        assert config.grid_size == 16
+        assert config.input_dim == 21
+
 
 class TestAgentConfig:
     def test_default_config(self):

@@ -86,9 +86,11 @@ class GameConfig:
 class ModelConfig:
     """Configuration for the Q-learning neural network."""
 
+    model_type: str = "mlp"  # "mlp" or "cnn"
     input_dim: int = 11
     hidden_dim: int = 256
     output_dim: int = 3
+    grid_size: int = 24  # For CNN only
 
     # Training
     learning_rate: float = 0.0001
@@ -105,9 +107,11 @@ class ModelConfig:
 
     def to_dict(self) -> dict:
         return {
+            "model_type": self.model_type,
             "input_dim": self.input_dim,
             "hidden_dim": self.hidden_dim,
             "output_dim": self.output_dim,
+            "grid_size": self.grid_size,
             "learning_rate": self.learning_rate,
             "gamma": self.gamma,
             "activation": self.activation,
@@ -120,9 +124,11 @@ class ModelConfig:
     @classmethod
     def from_dict(cls, data: dict) -> ModelConfig:
         return cls(
+            model_type=data.get("model_type", "mlp"),
             input_dim=data.get("input_dim", 11),
             hidden_dim=data.get("hidden_dim", 256),
             output_dim=data.get("output_dim", 3),
+            grid_size=data.get("grid_size", 24),
             learning_rate=data.get("learning_rate", 0.0001),
             gamma=data.get("gamma", 0.9),
             activation=data.get("activation", "relu"),
@@ -202,6 +208,39 @@ class PlotConfig:
 
 
 @dataclass
+class LoggingConfig:
+    """Configuration for training logger."""
+
+    enabled: bool = True
+    log_dir: str = "./logs"
+    log_level: str = "info"
+    console_interval: int = 10
+    json_enabled: bool = True
+    csv_enabled: bool = True
+
+    def to_dict(self) -> dict:
+        return {
+            "enabled": self.enabled,
+            "log_dir": self.log_dir,
+            "log_level": self.log_level,
+            "console_interval": self.console_interval,
+            "json_enabled": self.json_enabled,
+            "csv_enabled": self.csv_enabled,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> LoggingConfig:
+        return cls(
+            enabled=data.get("enabled", True),
+            log_dir=data.get("log_dir", "./logs"),
+            log_level=data.get("log_level", "info"),
+            console_interval=data.get("console_interval", 10),
+            json_enabled=data.get("json_enabled", True),
+            csv_enabled=data.get("csv_enabled", True),
+        )
+
+
+@dataclass
 class Config:
     """Main configuration container for Snake AI."""
 
@@ -209,6 +248,7 @@ class Config:
     model: ModelConfig = field(default_factory=ModelConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
     plot: PlotConfig = field(default_factory=PlotConfig)
+    logging: LoggingConfig = field(default_factory=LoggingConfig)
 
     def to_dict(self) -> dict:
         return {
@@ -216,6 +256,7 @@ class Config:
             "model": self.model.to_dict(),
             "agent": self.agent.to_dict(),
             "plot": self.plot.to_dict(),
+            "logging": self.logging.to_dict(),
         }
 
     @classmethod
@@ -225,6 +266,7 @@ class Config:
             model=ModelConfig.from_dict(data.get("model", {})),
             agent=AgentConfig.from_dict(data.get("agent", {})),
             plot=PlotConfig.from_dict(data.get("plot", {})),
+            logging=LoggingConfig.from_dict(data.get("logging", {})),
         )
 
     @classmethod

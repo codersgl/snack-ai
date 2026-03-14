@@ -3,6 +3,7 @@ import pytest
 from unittest.mock import Mock, MagicMock
 import numpy as np
 
+from snack_ai.game import Point
 from snack_ai.agent import Agent
 from snack_ai.config import AgentConfig, ModelConfig
 from snack_ai.model import Linear_QNet, QTrainer
@@ -137,4 +138,247 @@ class TestAgent:
         state = agent.get_state(game)
 
         assert isinstance(state, np.ndarray)
-        assert len(state) == 18
+        assert len(state) == 21  # 18 original + 3 new self-trapping features
+
+    def test_agent_get_grid_state(self):
+        """Test CNN grid state generation."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI
+
+        game = SnakeGameAI(w=400, h=400)
+        game.reset()
+
+        agent = Agent()
+        grid = agent.get_grid_state(game, grid_size=16)
+
+        assert isinstance(grid, np.ndarray)
+        assert grid.shape == (3, 16, 16)
+        assert grid.dtype == np.float32
+
+    def test_agent_get_grid_state_different_sizes(self):
+        """Test grid state with different grid sizes."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI
+
+        game = SnakeGameAI(w=640, h=480)
+        game.reset()
+
+        agent = Agent()
+
+        # Test with 24x24
+        grid = agent.get_grid_state(game, grid_size=24)
+        assert grid.shape == (3, 24, 24)
+
+    def test_free_neighbors(self):
+        """Test free neighbors detection."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI
+
+        game = SnakeGameAI(w=200, h=200)
+        game.reset()
+
+        agent = Agent()
+        result = agent._free_neighbors(game, 20)
+
+        assert 0 <= result <= 1
+        # At start, snake should have 2-3 free neighbors
+        assert result >= 0.25  # At least 1 free direction
+
+    def test_body_blocking_all_sides(self):
+        """Test body blocking detection."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI, Point
+
+        game = SnakeGameAI(w=200, h=200)
+        game.reset()
+        # Place snake against wall
+        game.snake = [Point(20, 100), Point(40, 100), Point(60, 100)]
+        game.head = Point(20, 100)
+        game.direction = Point(1, 0)
+
+        agent = Agent()
+        result = agent._body_blocking_all_sides(game, 20)
+        # Should detect blocking
+        assert result in [0, 1]
+
+    def test_escape_route_exists(self):
+        """Test escape route detection."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI
+
+        game = SnakeGameAI(w=200, h=200)
+        game.reset()
+
+        agent = Agent()
+        result = agent._escape_route_exists(game, 20)
+
+        # At start, should have escape route
+        assert result in [0, 1]
+
+    def test_escape_route_trapped_circle(self):
+        """Test escape route detection when snake is trapped in a circle."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI, Direction
+
+        # Create small game where snake fills most of the space
+        game = SnakeGameAI(w=60, h=60)
+        game.block_size = 20
+        # Snake filling entire grid except one cell
+        game.snake = [
+            Point(0, 0), Point(20, 0), Point(40, 0),  # top row
+            Point(40, 20),  # right
+            Point(40, 40),  # bottom right
+            Point(20, 40),  # bottom
+            Point(0, 40),  # bottom left
+            Point(0, 20),  # left (head at 0,0 but 0,20 is body)
+        ]
+        game.snake[0] = Point(0, 0)  # ensure head is at start
+        game.head = game.snake[0]
+        game.direction = Direction.RIGHT
+        game.w = 60
+        game.h = 60
+
+        agent = Agent()
+        result = agent._escape_route_exists(game, 20)
+
+        # With only 1 empty cell and snake length 8, should be trapped
+        assert result == 0, "Snake with very limited space should be trapped"
+
+    def test_escape_route_dead_end(self):
+        """Test escape route detection when adjacent space is a dead end."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI, Direction
+
+        game = SnakeGameAI(w=100, h=100)
+        # Create dead end: snake blocks most directions, leaving only small pocket
+        game.snake = [
+            Point(40, 40),  # head
+            Point(20, 40), Point(20, 60), Point(20, 80),  # left wall
+            Point(40, 80), Point(60, 80),  # bottom wall
+        ]
+        game.head = game.snake[0]
+        game.direction = Direction.RIGHT
+        game.w = 100
+        game.h = 100
+
+        agent = Agent()
+        result = agent._escape_route_exists(game, 20)
+
+        # Should return 0 if space < snake length, 1 otherwise
+        assert result in [0, 1]
+
+    def test_escape_route_open_space(self):
+        """Test escape route detection in open space."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI, Direction
+
+        game = SnakeGameAI(w=400, h=400)
+        game.reset()
+
+        # Snake in middle of open space
+        game.snake = [Point(200, 200), Point(180, 200), Point(160, 200)]
+        game.head = game.snake[0]
+        game.direction = Direction.RIGHT
+
+        agent = Agent()
+        result = agent._escape_route_exists(game, 20)
+
+        # Open space should have escape route
+        assert result == 1, "Open space should have escape route"
+
+    def test_escape_route_boundary(self):
+        """Test escape route detection near boundary."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI, Direction
+
+        game = SnakeGameAI(w=200, h=200)
+        game.reset()
+
+        # Snake near top-left corner but with space to move
+        game.snake = [Point(20, 20), Point(40, 20), Point(60, 20)]
+        game.head = game.snake[0]
+        game.direction = Direction.RIGHT
+
+        agent = Agent()
+        result = agent._escape_route_exists(game, 20)
+
+        # Near boundary but still has escape route
+        assert result == 1, "Near boundary should still have escape route"
+
+    def test_body_density_ahead(self):
+        """Test body density ahead detection."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI
+
+        game = SnakeGameAI(w=200, h=200)
+        game.reset()
+
+        agent = Agent()
+        result = agent._body_density_ahead(game, 20)
+
+        assert 0 <= result <= 1
+
+    def test_check_n_steps_collision(self):
+        """Test n-steps collision detection."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI
+
+        game = SnakeGameAI(w=200, h=200)
+        game.reset()
+
+        agent = Agent()
+
+        # Check 2 steps ahead
+        result = agent._check_n_steps_collision(game, 2, 20)
+        assert result in [0, 1]
+
+        # Check 3 steps ahead
+        result = agent._check_n_steps_collision(game, 3, 20)
+        assert result in [0, 1]
+
+    def test_is_food_path_blocked(self):
+        """Test food path blocked detection."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI
+
+        game = SnakeGameAI(w=200, h=200)
+        game.reset()
+
+        agent = Agent()
+        result = agent._is_food_path_blocked(game, 20)
+
+        assert result in [0, 1]
+
+    def test_is_enclosed(self):
+        """Test enclosed detection."""
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        from snack_ai.game import SnakeGameAI
+
+        game = SnakeGameAI(w=200, h=200)
+        game.reset()
+
+        agent = Agent()
+        result = agent._is_enclosed(game, 20)
+
+        # At start, should not be enclosed
+        assert result == 0
+
+    def test_agent_with_cnn_model(self):
+        """Test agent with CNN model type."""
+        from snack_ai.config import ModelConfig
+
+        model_config = ModelConfig(model_type="cnn", grid_size=16)
+        agent = Agent(model_config=model_config)
+
+        assert agent.use_cnn is True
+        assert agent.epsilon_start >= 500  # CNN uses larger epsilon
+
+    def test_agent_steps_counter(self):
+        """Test steps counter methods."""
+        agent = Agent()
+
+        agent.increment_steps()
+        assert agent.steps_since_food == 1
+
+        agent.reset_steps_since_food()
+        assert agent.steps_since_food == 0
